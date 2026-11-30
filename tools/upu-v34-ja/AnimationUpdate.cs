@@ -28,20 +28,20 @@ internal static class AnimationUpdate
     {
         return (bytes[offset] << 8) | bytes[offset + 1];
     }
-    static byte[] ReadArt(BinaryReader reader, long tree, uint size, uint packed, uint offset, byte compression)
+    internal static byte[] ReadEntry(BinaryReader reader, long tree, uint size, uint packed, uint offset, byte compression)
     {
         if (size < 62 || size > 16 * 1024 * 1024 || packed > 16 * 1024 * 1024 ||
             (long)offset + packed > tree || compression > 1)
-            throw new InvalidDataException("critter.dat の画像索引を読めません。");
+            throw new InvalidDataException("DATのファイル索引を読めません。");
         reader.BaseStream.Position = offset;
         byte[] bytes = reader.ReadBytes((int)packed);
         if (compression == 0 && bytes.Length == size) return bytes;
-        if (compression != 1 || bytes.Length < 6) throw new InvalidDataException("FRM の長さを確認できません。");
+        if (compression != 1 || bytes.Length < 6) throw new InvalidDataException("DATの圧縮データの長さを確認できません。");
         using (var buffer = new MemoryStream(bytes, 2, bytes.Length - 6, false))
         using (var inflate = new DeflateStream(buffer, CompressionMode.Decompress))
         using (var decoded = new BinaryReader(inflate)) {
             byte[] result = decoded.ReadBytes((int)size);
-            if (result.Length != size || inflate.ReadByte() != -1) throw new InvalidDataException("FRM を展開できません。");
+            if (result.Length != size || inflate.ReadByte() != -1) throw new InvalidDataException("DATの圧縮データを展開できません。");
             return result;
         }
     }
@@ -69,7 +69,7 @@ internal static class AnimationUpdate
                 if (!targets.TryGetValue(name, out robe)) continue;
                 targets.Remove(name);
                 long next = stream.Position;
-                byte[] frm = ReadArt(reader, tree, size, packed, offset, compression);
+                byte[] frm = ReadEntry(reader, tree, size, packed, offset, compression);
                 stream.Position = next;
                 if (frm[0] != 0 || frm[1] != 0 || frm[2] != 0 || frm[3] != 4) throw new InvalidDataException(name);
                 int frames = ReadWord(frm, 8);
@@ -82,6 +82,10 @@ internal static class AnimationUpdate
             }
         }
         if (targets.Count > 0) throw new InvalidDataException("対応するSteam版のアニメーションを確認できません。");
+        WriteArchive(edited, path);
+    }
+    internal static void WriteArchive(SortedDictionary<string, byte[]> edited, string path)
+    {
         using (var writer = new BinaryWriter(new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))) {
             foreach (var item in edited) writer.Write(item.Value);
             int directory = checked((int)writer.BaseStream.Position);
@@ -123,8 +127,14 @@ internal static class AnimationUpdate
                 if (File.Exists(dest)) {
                     if (Hash(dest) != Hash(tmp)) throw new IOException(Archive + " に別の内容のファイルがあります。");
                 } else File.Move(tmp, dest);
-                if (!lines.Exists(s => String.Equals(s.Trim(), Archive, StringComparison.OrdinalIgnoreCase))) {
+                QuestProgress.InstallArchive(root);
+                bool addArt = !lines.Exists(s => String.Equals(s.Trim(), Archive, StringComparison.OrdinalIgnoreCase));
+                bool addQuests = !lines.Exists(s => String.Equals(s.Trim(), QuestProgress.Archive, StringComparison.OrdinalIgnoreCase));
+                if (addArt)
                     lines.Insert(upu + 1, Archive);
+                if (addQuests)
+                    lines.Insert(upu + 1, QuestProgress.Archive);
+                if (addArt || addQuests) {
                     File.WriteAllText(tmp + ".txt", String.Join(eol, lines), utf8);
                     File.Replace(tmp + ".txt", order, null);
                 }
