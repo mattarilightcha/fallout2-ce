@@ -20,7 +20,7 @@ internal static class Fallout2UpuSetup
             path = Path.Combine(cache, name);
             Console.WriteLine("取得中: " + name);
             using (var client = new WebClient()) {
-                client.Headers.Add("User-Agent", "Nettoge-Fallout2-UPU-Setup/0.1.2");
+                client.Headers.Add("User-Agent", "Nettoge-Fallout2-UPU-Setup/0.1.3");
                 client.DownloadFile(url + name, path);
             }
         }
@@ -118,7 +118,7 @@ internal static class Fallout2UpuSetup
         try {
             if (args.Length == 2 && args[0] == "--update") {
                 AnimationUpdate.Apply(Path.GetFullPath(args[1]));
-                Console.WriteLine("UPU日本語版を0.1.2に更新しました。");
+                Console.WriteLine("UPU日本語版を0.1.3に更新しました。");
                 return 0;
             }
             if (args.Length == 2) { Install(args[0], args[1]); return 0; }

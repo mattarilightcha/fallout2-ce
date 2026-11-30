@@ -8,6 +8,8 @@ internal static class QuestProgress
     internal const string Archive = "upu-ja-quests.dat";
     const string Bill = @"scripts\hcoutfit.int";
     const string Enlightened = @"scripts\scenlone.int";
+    const string Gecko = @"scripts\gecksetl.int";
+    const string PreviousArchiveHash = "7b02d97f2decdb05a9fda461ae88623e9d0d1a991d10231367d4691cb02a5a8b";
 
     static void Copy(List<byte> dst, byte[] src, int start, int end)
     {
@@ -27,6 +29,7 @@ internal static class QuestProgress
     }
     static byte[] Fix(string name, byte[] original)
     {
+        if (name == Gecko) return FixHaroldDesk(original);
         // Offsets below refer exclusively to the verified UPU v34 archive.
         var code = new List<byte>(original);
         bool bill = name == Bill;
@@ -55,6 +58,54 @@ internal static class QuestProgress
         }
         return code.ToArray();
     }
+
+    // The only targeted container is Harold's desk on the Gecko settlement map.
+    static void Desk(List<byte> code)
+    {
+        Push(code, 16106); Push(code, 0); Push(code, 66); Word(code, 0x80A7);
+    }
+    static void DeskItem(List<byte> code, int pid)
+    {
+        Desk(code); Push(code, pid); Word(code, 0x810D);
+    }
+    static int Destination(List<byte> code)
+    {
+        int operand = code.Count + 2;
+        Push(code, 0);
+        return operand;
+    }
+    static byte[] FixHaroldDesk(byte[] original)
+    {
+        if (original.Length != 12132) throw new InvalidDataException(Gecko);
+        var code = new List<byte>(original);
+        // Persistent per-save sfall integer key, ASCII "JGY1".
+        const int supplied = 0x4a475931;
+        foreach (int proc in new[] { 2, 3 }) {
+            int entry = proc == 2 ? 0x306 : 0x2b4e;
+            if (original[entry] != 0x80 || original[entry + 1] != 0x2b)
+                throw new InvalidDataException(Gecko);
+            Address(code, 46 + 24 * proc + 16, code.Count);
+            Word(code, 0x802b); // same procedure frame as the original entry
+            Push(code, entry+2); Push(code, supplied); Word(code, 0x819e); Word(code, 0x8045); Word(code, 0x802f);
+            // CE forbids creating items while it is restoring a saved map.
+            Push(code, entry+2); Push(code, 22); Push(code, 0); Word(code, 0x810b); Word(code, 0x8045); Word(code, 0x802f);
+            Push(code, entry+2); Desk(code); Word(code, 0x802f);
+            int alreadyStocked = Destination(code);
+            DeskItem(code, 223); Word(code, 0x8045); Word(code, 0x802f);
+            Desk(code); Push(code, 223); Push(code, 16106); Push(code, 0); Push(code, -1);
+            Word(code, 0x80b7); Word(code, 0x80d8);
+            Address(code, alreadyStocked, code.Count);
+            Push(code, entry+2); DeskItem(code, 223); Word(code, 0x802f);
+            // Old saves may already have removed the incorrect card from this desk.
+            int nothingToRemove = Destination(code);
+            DeskItem(code, 305); Word(code, 0x802f);
+            DeskItem(code, 305); Push(code, 1); Word(code, 0x8144); Word(code, 0x801a);
+            Address(code, nothingToRemove, code.Count);
+            Push(code, supplied); Push(code, 1); Word(code, 0x819d);
+            Push(code, entry+2); Word(code, 0x8004);
+        }
+        return code.ToArray();
+    }
     internal static void InstallArchive(string root)
     {
         string mods = Path.Combine(root, "mods");
@@ -71,7 +122,7 @@ internal static class QuestProgress
                 string name = Encoding.ASCII.GetString(r.ReadBytes(n)).ToLowerInvariant();
                 byte comp = r.ReadByte();
                 uint size = r.ReadUInt32(), packed = r.ReadUInt32(), offset = r.ReadUInt32();
-                if (name != Bill && name != Enlightened) continue;
+                if (name != Bill && name != Enlightened && name != Gecko) continue;
                 if (File.Exists(Path.Combine(root, "data", name)))
                     throw new IOException("同じ会話を変更する追加スクリプトがあります: " + name);
                 long next = stream.Position;
@@ -79,13 +130,15 @@ internal static class QuestProgress
                 stream.Position = next;
             }
         }
-        if (scripts.Count != 2) throw new InvalidDataException("UPUの対象クエストを確認できません。");
+        if (scripts.Count != 3) throw new InvalidDataException("UPUの対象クエストを確認できません。");
         string dest = Path.Combine(mods, Archive);
         string temp = dest + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try {
             AnimationUpdate.WriteArchive(scripts,temp);
             if (File.Exists(dest)) {
-                if (AnimationUpdate.Hash(dest) != AnimationUpdate.Hash(temp))
+                string installed = AnimationUpdate.Hash(dest);
+                if (installed == PreviousArchiveHash) File.Replace(temp, dest, null);
+                else if (installed != AnimationUpdate.Hash(temp))
                     throw new IOException(Archive + " に別の内容があります。");
             } else File.Move(temp,dest);
         } finally {
