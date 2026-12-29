@@ -3512,6 +3512,43 @@ int objectGetCarriedQuantityByProtoId(Object* object, const ProtoId& protoId)
     return quantity;
 }
 
+// nettoge.com: Draws the name of the item in hand and returns the number of rows
+// it took. A name wider than the frame goes on in the next row when that row is
+// free, and ends in an ellipsis otherwise. It used to be cut at 140 px.
+static int inventoryRenderSummaryItemName(unsigned char* dest, const char* name, int pitch, bool hasSpareRow)
+{
+    // The 12 px glyphs end in a blank column, so 144 px stays inside the frame.
+    const int width = 144;
+
+    if (!jtext_active() || fontGetStringWidth(name) <= width) {
+        fontDrawText(dest, name, width, pitch, COLOR_GREEN);
+        return 1;
+    }
+
+    const char* ellipsis = "\xE2\x80\xA6";
+    char line[256];
+
+    int next = 0;
+    int length = jtext_fit(name, hasSpareRow ? width : width - fontGetStringWidth(ellipsis), &next);
+    if (next <= 0 || length >= (int)sizeof(line) - 4) {
+        fontDrawText(dest, name, width, pitch, COLOR_GREEN);
+        return 1;
+    }
+
+    memcpy(line, name, length);
+    line[length] = '\0';
+
+    if (!hasSpareRow) {
+        strcat(line, ellipsis);
+        fontDrawText(dest, line, width, pitch, COLOR_GREEN);
+        return 1;
+    }
+
+    fontDrawText(dest, line, width, pitch, COLOR_GREEN);
+    fontDrawText(dest + pitch * INV_SUM_ROW, name + next, width, pitch, COLOR_GREEN);
+    return 2;
+}
+
 // Renders character's summary of SPECIAL stats, equipped armor bonuses,
 // and weapon's damage/range.
 //
@@ -3677,11 +3714,15 @@ static void inventoryRenderSummary()
         }
 
         const char* itemName = itemGetName(item);
-        fontDrawText(windowBuffer + offset, itemName, 140, pitch, COLOR_GREEN);
-
-        offset += pitch * INV_SUM_ROW;
-
         ItemType itemType = itemGetType(item);
+
+        // nettoge.com: a gun fills all three rows (name, damage, ammo), so its
+        // name has one row; other items have a spare row for a long name.
+        bool hasSpareRow = itemType != ITEM_TYPE_WEAPON || ammoGetCapacity(item) <= 0;
+        int nameRows = inventoryRenderSummaryItemName(windowBuffer + offset, itemName, pitch, hasSpareRow);
+
+        offset += nameRows * pitch * INV_SUM_ROW;
+
         if (itemType != ITEM_TYPE_WEAPON) {
             if (itemType == ITEM_TYPE_ARMOR) {
                 // (Not worn)
@@ -3763,7 +3804,15 @@ static void inventoryRenderSummary()
                         }
                     }
 
-                    snprintf(formattedText, sizeof(formattedText), "%s %d-%d   %s %d", messageListItem.text, damageMin, damageMax + meleeDamage, rangeMessageListItem.text, range);
+                    if (jtext_active()) {
+                        // nettoge.com: the range is right-aligned to the frame.
+                        // On one line with the damage its last digit was cut.
+                        snprintf(formattedText, sizeof(formattedText), "%s %d", rangeMessageListItem.text, range);
+                        fontDrawText(windowBuffer + offset + (summaryMaxX - summaryX) - fontGetStringWidth(formattedText), formattedText, 80, pitch, COLOR_GREEN);
+                        snprintf(formattedText, sizeof(formattedText), "%s %d-%d", messageListItem.text, damageMin, damageMax + meleeDamage);
+                    } else {
+                        snprintf(formattedText, sizeof(formattedText), "%s %d-%d   %s %d", messageListItem.text, damageMin, damageMax + meleeDamage, rangeMessageListItem.text, range);
+                    }
                 }
             }
 

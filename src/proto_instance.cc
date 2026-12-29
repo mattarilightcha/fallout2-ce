@@ -23,6 +23,7 @@
 #include "interpreter_extra.h"
 #include "inventory.h"
 #include "item.h"
+#include "jtext.h"
 #include "map.h"
 #include "message.h"
 #include "object.h"
@@ -559,7 +560,7 @@ int objectExamineFunc(Object* critter, Object* target, void (*fn)(const char* st
                 ammoMessageListItem.text,
                 ammoGetDamageResistanceModifier(target));
             if (fn == gameDialogRenderSupplementaryMessage) {
-                strcat(ammoFormattedText, ", ");
+                strcat(ammoFormattedText, jtext_active() ? "\xE3\x80\x81" : ", ");
                 strcat(ammoFormattedText, formattedText);
             } else {
                 fn(formattedText);
@@ -576,9 +577,9 @@ int objectExamineFunc(Object* critter, Object* target, void (*fn)(const char* st
                 ammoGetDamageMultiplier(target),
                 ammoGetDamageDivisor(target));
             if (fn == gameDialogRenderSupplementaryMessage) {
-                strcat(ammoFormattedText, ", ");
+                strcat(ammoFormattedText, jtext_active() ? "\xE3\x80\x81" : ", ");
                 strcat(ammoFormattedText, formattedText);
-                strcat(ammoFormattedText, ".");
+                strcat(ammoFormattedText, jtext_active() ? "\xE3\x80\x82" : ".");
                 fn(ammoFormattedText);
             } else {
                 fn(formattedText);
@@ -1352,6 +1353,27 @@ static UseItemResultCode _protinst_default_use_item(Object* user, Object* target
     return USE_ITEM_RESULT_ERROR;
 }
 
+// Compares pointers only, |item| may already be freed.
+static bool useItemStillExists(Object* critter, Object* item)
+{
+    if (critter != nullptr) {
+        Inventory* inventory = &(critter->data.inventory);
+        for (int index = 0; index < inventory->length; index++) {
+            if (inventory->items[index].item == item) {
+                return true;
+            }
+        }
+    }
+
+    for (Object* object = objectFindFirst(); object != nullptr; object = objectFindNext()) {
+        if (object == item) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 // 0x49C3CC
 // returns 0 on success, -1 on error, 1 to remove item
 UseItemResultCode objectUseItemOnInternal(Object* critter, Object* targetObj, Object* item)
@@ -1427,6 +1449,11 @@ UseItemResultCode objectUseItemOnInternal(Object* critter, Object* targetObj, Ob
         }
 
         if (!targetScript->scriptOverrides) {
+            // ecdogmet.int (Dogmeat) destroys the iguana it is fed without
+            // overriding the default action, so the item may be gone by now.
+            if (!useItemStillExists(critter, item)) {
+                return USE_ITEM_RESULT_OK;
+            }
             return _protinst_default_use_item(critter, targetObj, item);
         }
 

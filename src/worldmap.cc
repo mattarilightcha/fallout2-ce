@@ -4182,6 +4182,23 @@ static int wmRndEncounterPick()
     return 0;
 }
 
+#ifdef NTG_SHOOT
+// Arms the given encounter; the next map load places its critters. Returns the map, or -1.
+int ntgArmEncounter(int table, int entry)
+{
+    if (table < 0 || table >= wmMaxEncounterInfoTables) return -1;
+    EncounterTable* t = &(wmEncounterTableList[table]);
+    if (entry < 0 || entry >= t->entriesLength) return -1;
+    int map = t->entries[entry].map;
+    for (int i = 0; i < t->mapsLength && map <= 0; i++) map = t->maps[i]; // 0 means "no transition"
+    if (map == -1) return -1;
+    wmGenData.encounterTableId = table;
+    wmGenData.encounterEntryId = entry;
+    wmGenData.encounterMapId = static_cast<Map>(map);
+    return map;
+}
+#endif
+
 // 0x4C0FA4 wmSetupRandomEncounter
 int wmSetupRandomEncounter()
 {

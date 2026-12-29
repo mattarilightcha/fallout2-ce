@@ -833,6 +833,24 @@ bool _gdialogActive()
     return _dialog_state_fix != 0;
 }
 
+#ifdef NTG_SHOOT
+// nettoge.com: the shoot build reads the text of the dialog.
+const char* shoot_dialog_reply()
+{
+    return dialogReplyText;
+}
+
+int shoot_dialog_option_count()
+{
+    return gameDialogOptionEntriesLength;
+}
+
+const char* shoot_dialog_option(int index)
+{
+    return dialogOptionEntries[index].text;
+}
+#endif
+
 // _gdialogActive() stays true for the whole talk_p_proc call, even if the
 // script never opens a window (e.g. a flavor NPC that just floats a line
 // and returns). This checks the actual window state instead, so callers can

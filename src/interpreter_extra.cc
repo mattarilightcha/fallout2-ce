@@ -1530,7 +1530,20 @@ static void opGetTileInDirection(Program* program)
 {
     int distance = programStackPopInteger(program);
     Rotation rotation = programStackPopEnum<Rotation>(program);
-    int origin = programStackPopInteger(program);
+
+    // ecdogmet.int (Dogmeat, Cafe of Broken Dreams) passes an object instead
+    // of a tile. The original engine does not stop the script here, it only
+    // ends up with a tile nobody can walk to.
+    const ProgramValue originValue = programStackPopValue(program);
+    if ((originValue.opcode & VALUE_TYPE_MASK) == (VALUE_TYPE_PTR & VALUE_TYPE_MASK)) {
+        debugPrint("\nError: %s: op_tile_num_in_direction got an object instead of a tile", program->name);
+        programStackPushInteger(program, -1);
+        return;
+    }
+    if (originValue.opcode != VALUE_TYPE_INT) {
+        programFatalError("integer expected, got %x", originValue.opcode);
+    }
+    int origin = originValue.integerValue;
 
     int tile = -1;
 

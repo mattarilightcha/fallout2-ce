@@ -841,9 +841,9 @@ static int endgameEndingSubtitlesLoad(const char* filePath)
         return -1;
     }
 
-    // FIXME: There is at least one subtitle for Arroyo ending (nar_ar1) that
-    // does not fit into this buffer.
-    char string[256];
+    // UTF-8 text takes up to 3 bytes per character, and lines longer than the
+    // buffer lose their tail, so 256 bytes are not enough.
+    char string[1024];
     while (fileReadString(string, sizeof(string), stream)) {
         char* pch;
 

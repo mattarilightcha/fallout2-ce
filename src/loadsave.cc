@@ -218,6 +218,13 @@ static int _currentSlotPage = 0;
 // 0x5193B8 slot_cursor
 static int _slot_cursor = 0;
 
+#ifdef NTG_SHOOT
+// nettoge.com: shoot build. The next save or load goes to this slot
+// as a quick save or load (no window), with this description.
+int shoot_ls_slot = -1;
+char shoot_ls_desc[30];
+#endif
+
 static int gDevLoadGameSlot = -1;
 
 // 0x5193BC quick_done
@@ -515,12 +522,23 @@ void _ResetLoadSave()
 // 0x47B88C
 int lsgSaveGame(LoadSaveMode mode)
 {
+    bool shootSlot = false;
     ScopedGameMode gm(GameMode::kSaveGame);
 
     MessageListItem messageListItem;
 
     _ls_error_code = 0;
     _patches = settings.system.master_patches_path.c_str();
+
+#ifdef NTG_SHOOT
+    if (shoot_ls_slot >= 0) {
+        _slot_cursor = shoot_ls_slot;
+        shoot_ls_slot = -1;
+        _quick_done = true;
+        mode = LoadSaveMode::Quick;
+        shootSlot = true;
+    }
+#endif
 
     // SFALL: skip slot selection if auto quicksave is enabled
     if (autoQuickSaveSlots) {
@@ -529,7 +547,7 @@ int lsgSaveGame(LoadSaveMode mode)
 
     if (mode == LoadSaveMode::Quick && _quick_done) {
         // SFALL: cycle through first N slots for quicksaving
-        if (autoQuickSaveSlots) {
+        if (autoQuickSaveSlots && !shootSlot) {
             if (++_slot_cursor >= quickSaveSlots) {
                 _slot_cursor = 0;
             }
@@ -1140,12 +1158,26 @@ int lsgLoadGame(LoadSaveMode mode)
     _ls_error_code = 0;
     _patches = settings.system.master_patches_path.c_str();
 
+#ifdef NTG_SHOOT
+    if (shoot_ls_slot >= 0) {
+        _slot_cursor = shoot_ls_slot;
+        shoot_ls_slot = -1;
+        _quick_done = true;
+        mode = LoadSaveMode::Quick;
+    }
+#endif
+
     if (mode == LoadSaveMode::Quick && _quick_done) {
         // NOTE: Original game created a black window here to black out the screen
         //  before quick-loading. Since the screen is faded out almost immediately
         //  afterward during the load sequence anyway, it was removed
 
         if (lsgLoadGameInSlot(_slot_cursor) != -1) {
+#ifdef NTG_SHOOT
+            // The main menu faded the screen out, and there is no slot window to fade it in.
+            colorPaletteLoad("color.pal");
+            paletteFadeTo(_cmap);
+#endif
             gameMouseSetCursor(MOUSE_CURSOR_ARROW);
             return 1;
         }
@@ -2168,6 +2200,14 @@ static int lsgSaveHeaderInSlot(int slot)
     if (fileWrite(ptr->characterName, 32, 1, _flptr) != 1) {
         return -1;
     }
+
+#ifdef NTG_SHOOT
+    if (shoot_ls_desc[0] != '\0') {
+        memset(ptr->description, 0, sizeof(ptr->description));
+        strncpy(ptr->description, shoot_ls_desc, 29);
+        shoot_ls_desc[0] = '\0';
+    }
+#endif
 
     if (fileWrite(ptr->description, 30, 1, _flptr) != 1) {
         return -1;

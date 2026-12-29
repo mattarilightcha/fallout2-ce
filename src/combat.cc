@@ -23,6 +23,7 @@
 #include "input.h"
 #include "interface.h"
 #include "item.h"
+#include "jtext.h"
 #include "kb.h"
 #include "loadsave.h"
 #include "map.h"
@@ -130,6 +131,7 @@ static void _set_new_results(Object* critter, Dam flags);
 static void _damage_object(Object* a1, int damage, bool animated, int a4, Object* a5);
 static void combatCopyDamageAmountDescription(char* dest, size_t size, Object* critter_obj, int damage);
 static void combatAppendText(char* dest, size_t size, const char* text);
+static const char* combatFullStop(const char* text);
 static void combatAddDamageFlagsDescription(char* dest, size_t size, Dam flags, Object* critter);
 static void _combat_standup(Object* a1);
 static void _print_tohit(unsigned char* dest, int dest_pitch, int a3);
@@ -5270,7 +5272,7 @@ void _combat_display(Attack* attack)
             }
         }
 
-        combatAppendText(text, sizeof(text), ".");
+        combatAppendText(text, sizeof(text), combatFullStop(text));
 
         displayMonitorAddMessage(text);
     }
@@ -5360,7 +5362,7 @@ void _combat_display(Attack* attack)
                     }
 
                     if ((attack->defenderFlags & DAM_DEAD) != DAM_NONE) {
-                        combatAppendText(text, sizeof(text), ".");
+                        combatAppendText(text, sizeof(text), combatFullStop(text));
                         displayMonitorAddMessage(text);
 
                         if (attack->defender == gDude) {
@@ -5382,14 +5384,14 @@ void _combat_display(Attack* attack)
                         }
 
                         if (messageListGetItem(&gCombatMessageList, &messageListItem)) {
-                            snprintf(text, sizeof(text), "%s %s", mainCritterName, messageListItem.text);
+                            snprintf(text, sizeof(text), jtext_active() ? "%s\xE3\x81\xAF%s" : "%s %s", mainCritterName, messageListItem.text);
                         }
                     }
                 } else {
                     combatAddDamageFlagsDescription(text, sizeof(text), attack->defenderFlags, attack->defender);
                 }
 
-                combatAppendText(text, sizeof(text), ".");
+                combatAppendText(text, sizeof(text), combatFullStop(text));
 
                 displayMonitorAddMessage(text);
             }
@@ -5428,7 +5430,7 @@ void _combat_display(Attack* attack)
 
             combatAddDamageFlagsDescription(text, sizeof(text), attack->attackerFlags, attack->attacker);
 
-            combatAppendText(text, sizeof(text), ".");
+            combatAppendText(text, sizeof(text), combatFullStop(text));
 
             displayMonitorAddMessage(text);
         }
@@ -5437,7 +5439,7 @@ void _combat_display(Attack* attack)
             if (attack->attackerDamage > 0) {
                 combatCopyDamageAmountDescription(text, sizeof(text), attack->attacker, attack->attackerDamage);
                 combatAddDamageFlagsDescription(text, sizeof(text), attack->attackerFlags, attack->attacker);
-                combatAppendText(text, sizeof(text), ".");
+                combatAppendText(text, sizeof(text), combatFullStop(text));
                 displayMonitorAddMessage(text);
             }
         }
@@ -5448,7 +5450,7 @@ void _combat_display(Attack* attack)
         if ((critter->data.critter.combat.results & DAM_DEAD) == DAM_NONE) {
             combatCopyDamageAmountDescription(text, sizeof(text), critter, attack->extrasDamage[index]);
             combatAddDamageFlagsDescription(text, sizeof(text), attack->extrasFlags[index], critter);
-            combatAppendText(text, sizeof(text), ".");
+            combatAppendText(text, sizeof(text), combatFullStop(text));
 
             displayMonitorAddMessage(text);
         }
@@ -5523,6 +5525,25 @@ static void combatAppendText(char* dest, size_t size, const char* text)
     }
 }
 
+// Japanese sentences end with an ideographic full stop, and need none after
+// an exclamation or question mark (nettoge.com).
+static const char* combatFullStop(const char* text)
+{
+    if (!jtext_active()) {
+        return ".";
+    }
+
+    size_t length = strlen(text);
+    if (length >= 3) {
+        const char* last = text + length - 3;
+        if (strcmp(last, "\xE3\x80\x82") == 0 || strcmp(last, "\xEF\xBC\x81") == 0 || strcmp(last, "\xEF\xBC\x9F") == 0) {
+            return "";
+        }
+    }
+
+    return "\xE3\x80\x82";
+}
+
 // 0x425BA4
 static void combatAddDamageFlagsDescription(char* dest, size_t size, Dam flags, Object* critter)
 {
@@ -5575,7 +5596,7 @@ static void combatAddDamageFlagsDescription(char* dest, size_t size, Dam flags, 
 
     if (flagsListLength != 0) {
         for (int index = 0; index < flagsListLength - 1; index++) {
-            combatAppendText(dest, size, ", ");
+            combatAppendText(dest, size, jtext_active() ? "\xE3\x80\x82" : ", ");
 
             messageListItem.num = num + flagsList[index];
             if (messageListGetItem(&gCombatMessageList, &messageListItem)) {

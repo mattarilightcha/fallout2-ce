@@ -470,6 +470,28 @@ static bool pipboy_available_at_game_start = false;
 
 static FrmImage _pipboyFrmImages[PIPBOY_FRM_COUNT];
 
+// Number of list entries that fit on one page: entries take every other line
+// starting at line 2 and leave a blank line above the line with the navigation
+// buttons. Fonts taller than the original one get fewer entries.
+static int pipboyGetListEntriesPerPage(int maxEntries)
+{
+    return std::min(maxEntries, (gPipboyLinesCount - 2) / 2);
+}
+
+// Number of pages needed for the given number of list entries (at least one).
+static int pipboyGetListPagesCount(int entriesCount, int entriesPerPage)
+{
+    return std::max(1, (entriesCount + entriesPerPage - 1) / entriesPerPage);
+}
+
+// Page of the quest location list that is on the screen. The status page can
+// have more pages than the quest locations need when there are many holodisks.
+static int pipboyGetQuestLocationsPage()
+{
+    int pagesCount = pipboyGetListPagesCount(gPipboyQuestLocationsCount, pipboyGetListEntriesPerPage(PIPBOY_STATUS_QUEST_LINES));
+    return std::min(_view_page_quest, pagesCount - 1);
+}
+
 // master navigation function to handle main and sub navigation
 static void renderNavigationButtons(int _view_page, int totalPages, bool isSubPage)
 {
@@ -1171,7 +1193,7 @@ static void pipboyWindowHandleStatus(int userInput)
             if (gPipboyWindowHolodisksCount != 0 && gPipboyWindowHolodisksCount >= userInput && gPipboyMouseX > 429) {
                 soundPlayFile("ib1p1xx1");
                 _holodisk = 0;
-                int realIndex = (_view_page_holodisk * PIPBOY_STATUS_HOLODISK_LINES) + (userInput); // Adjust userInput for pagination
+                int realIndex = (_view_page_holodisk * pipboyGetListEntriesPerPage(PIPBOY_STATUS_HOLODISK_LINES)) + (userInput); // Adjust userInput for pagination
                 int index = 0;
                 for (; index < gHolodisksCount; index += 1) {
                     HolodiskDescription* holodiskDescription = &(gHolodiskDescriptions[index]);
@@ -1227,7 +1249,7 @@ static void pipboyWindowHandleStatus(int userInput)
 
     } else {
 
-        realIndex = (_view_page_quest * PIPBOY_STATUS_QUEST_LINES) + (userInput); // Adjust for pagination
+        realIndex = (pipboyGetQuestLocationsPage() * pipboyGetListEntriesPerPage(PIPBOY_STATUS_QUEST_LINES)) + (userInput); // Adjust for pagination
 
         // Clicking the bottom nav
         if (userInput == 1025) {
@@ -1265,9 +1287,8 @@ static void pipboyWindowQuestList(int selectedLocationIndex)
 
     int index = 0;
     int validQuestLocationCount = 0;
-    int totalQuests = 0;
     int displayedQuests = 0;
-    int number = 1 + (_view_page_questlist * maxEntriesPerPage);
+    int number = 1;
 
     // If -1 is passed, use the last location
     if (selectedLocationIndex == -1 && lastLocation != -1) {
@@ -1332,9 +1353,45 @@ static void pipboyWindowQuestList(int selectedLocationIndex)
         gPipboyCurrentLine = 3;
     }
 
-    // Pagination logic
-    int startIndex = _view_page_questlist * maxEntriesPerPage;
-    int endIndex = startIndex + maxEntriesPerPage;
+    // Pagination logic: long entries wrap, so a page is also full when the next
+    // entry would run into the line with the navigation buttons.
+    int startIndex = 0;
+    int endIndex = 0;
+    int pageIndex = 0;
+    int pageLine = gPipboyCurrentLine;
+    int pageEntries = 0;
+    int entryIndex = 0;
+    for (int questIndex = index; questIndex < gQuestsCount && gQuestDescriptions[questIndex].location == questDescription->location; questIndex++) {
+        QuestDescription* pageQuest = &(gQuestDescriptions[questIndex]);
+        if (gGameGlobalVars[pageQuest->gvar] < pageQuest->displayThreshold) {
+            continue;
+        }
+
+        char entryText[1024];
+        snprintf(entryText, sizeof(entryText), "%d. %s", entryIndex + 1, getmsg(&gQuestsMessageList, &gPipboyMessageListItem, pageQuest->description));
+
+        short entryBeginnings[WORD_WRAP_MAX_COUNT];
+        short entryCount;
+        int entryLines = wordWrap(entryText, 350, entryBeginnings, &entryCount) == 0 ? entryCount - 1 : 0;
+
+        if (pageEntries > 0 && (pageEntries >= maxEntriesPerPage || pageLine + 2 * (entryLines - 1) >= gPipboyLinesCount)) {
+            pageIndex++;
+            pageLine = gPipboyCurrentLine;
+            pageEntries = 0;
+        }
+
+        if (pageIndex < _view_page_questlist) {
+            startIndex = entryIndex + 1;
+        }
+        if (pageIndex <= _view_page_questlist) {
+            endIndex = entryIndex + 1;
+        }
+
+        pageLine += 2 * entryLines;
+        pageEntries++;
+        entryIndex++;
+    }
+    number = startIndex + 1;
 
     // Loop through the quests and display them
     for (; index < gQuestsCount; index++) {
@@ -1342,9 +1399,6 @@ static void pipboyWindowQuestList(int selectedLocationIndex)
 
         // If quest is valid and meets the display threshold
         if (gGameGlobalVars[questDescription->gvar] >= questDescription->displayThreshold) {
-            // Count total valid quests for pagination
-            totalQuests++;
-
             // Skip quests that should be on a previous page
             if (displayedQuests < startIndex) {
                 displayedQuests++;
@@ -1403,7 +1457,7 @@ static void pipboyWindowQuestList(int selectedLocationIndex)
     }
 
     // Calculate total pages for pagination
-    totalPages = (totalQuests + maxEntriesPerPage - 1) / maxEntriesPerPage;
+    totalPages = pageIndex + 1;
 
     // Render navigation buttons for pagination
     renderPagination(_view_page_questlist, totalPages);
@@ -1459,8 +1513,18 @@ static void pipboyWindowRenderQuestLocationList(int selectedQuestLocation)
     }
 
     // Pagination logic
-    int maxEntriesPerPage = PIPBOY_STATUS_QUEST_LINES;
-    totalPages = (gPipboyQuestLocationsCount + maxEntriesPerPage - 1) / maxEntriesPerPage;
+    int maxEntriesPerPage = pipboyGetListEntriesPerPage(PIPBOY_STATUS_QUEST_LINES);
+    int knownHolodisksCount = 0;
+    for (int index = 0; index < gHolodisksCount; index++) {
+        if (gGameGlobalVars[gHolodiskDescriptions[index].gvar] != 0) {
+            knownHolodisksCount++;
+        }
+    }
+
+    // Both columns share the navigation buttons.
+    totalPages = std::max(
+        pipboyGetListPagesCount(gPipboyQuestLocationsCount, maxEntriesPerPage),
+        pipboyGetListPagesCount(knownHolodisksCount, pipboyGetListEntriesPerPage(PIPBOY_STATUS_HOLODISK_LINES)));
     if (gPipboyQuestLocationsCount == 0) {
         gPipboyWindowQuestsCurrentPageCount = 0;
         renderPagination(_view_page_quest, totalPages);
@@ -1468,7 +1532,7 @@ static void pipboyWindowRenderQuestLocationList(int selectedQuestLocation)
         return;
     }
 
-    int startIndex = _view_page_quest * maxEntriesPerPage;
+    int startIndex = pipboyGetQuestLocationsPage() * maxEntriesPerPage;
     int endIndex = startIndex + maxEntriesPerPage;
 
     // Ensure that we don't go out of bounds
@@ -1497,6 +1561,15 @@ static void pipboyWindowRenderQuestLocationList(int selectedQuestLocation)
     renderNavigationButtons(_view_page_quest, totalPages, false);
 }
 
+// Number of holodisk lines that fit on one page: the text starts at line 3 and
+// has to stop above the line with the navigation buttons. Fonts taller than the
+// original one get fewer lines.
+static int pipboyGetHolodiskLinesPerPage()
+{
+    int lines = gPipboyLinesCount - 4;
+    return lines < PIPBOY_HOLODISK_LINES_MAX ? lines : PIPBOY_HOLODISK_LINES_MAX;
+}
+
 // 0x4988A0
 static void pipboyRenderHolodiskText()
 {
@@ -1513,6 +1586,8 @@ static void pipboyRenderHolodiskText()
 
     HolodiskDescription* holodisk = &(gHolodiskDescriptions[_holodisk]);
 
+    const int linesPerPage = pipboyGetHolodiskLinesPerPage();
+
     int holodiskTextId;
     int linesCount = 0;
 
@@ -1525,7 +1600,7 @@ static void pipboyRenderHolodiskText()
         }
 
         linesCount += 1;
-        if (linesCount >= PIPBOY_HOLODISK_LINES_MAX) {
+        if (linesCount >= linesPerPage) {
             linesCount = 0;
             gPipboyHolodiskLastPage += 1;
         }
@@ -1548,7 +1623,7 @@ static void pipboyRenderHolodiskText()
             }
 
             numberOfLines += 1;
-            if (numberOfLines >= PIPBOY_HOLODISK_LINES_MAX) {
+            if (numberOfLines >= linesPerPage) {
                 page += 1;
                 if (page >= _view_page) {
                     break;
@@ -1576,7 +1651,7 @@ static void pipboyRenderHolodiskText()
         gPipboyCurrentLine = 3;
     }
 
-    for (int line = 0; line < PIPBOY_HOLODISK_LINES_MAX; line += 1) {
+    for (int line = 0; line < linesPerPage; line += 1) {
         const char* text = getmsg(&gPipboyMessageList, &gPipboyMessageListItem, holodiskTextId);
         if (strcmp(text, "**END-DISK**") == 0) {
             break;
@@ -1622,7 +1697,7 @@ static int pipboyWindowRenderHolodiskList(int selectedHolodiskEntry)
         gPipboyCurrentLine = 2;
     }
 
-    const int maxEntriesPerPage = PIPBOY_STATUS_HOLODISK_LINES;
+    const int maxEntriesPerPage = pipboyGetListEntriesPerPage(PIPBOY_STATUS_HOLODISK_LINES);
     int knownHolodisksCount = 0;
 
     // Count total holodisks
@@ -1733,7 +1808,7 @@ static void pipboyWindowHandleAutomaps(int userInput)
             pipboyWindowDestroyButtons();
             //_PrintAMList(userInput);
             // windowRefreshRect(gPipboyWindow, & gPipboyWindowContentRect);
-            int realIndex = (_view_page_automap_main * PIPBOY_AUTOMAP_LINES) + (userInput - 1); // Adjust for pagination
+            int realIndex = (_view_page_automap_main * pipboyGetListEntriesPerPage(PIPBOY_AUTOMAP_LINES)) + (userInput - 1); // Adjust for pagination
             _amcty_indx = static_cast<Map>(_sortlist[realIndex].mapOrElevation);
             _map_count = _PrintAMelevList(1);
             pipboyWindowCreateButtons(0, _map_count + 2, true); // create buttons for sub-locations (elevation), and back/more
@@ -1949,7 +2024,7 @@ static int _PrintAMList(int selectedLocation)
     }
 
     // Pagination calculations
-    const int locationsPerPage = PIPBOY_AUTOMAP_LINES;
+    const int locationsPerPage = pipboyGetListEntriesPerPage(PIPBOY_AUTOMAP_LINES);
     totalPages = (count + locationsPerPage - 1) / locationsPerPage;
 
     // Ensure _view_page_automap_main is within valid range
@@ -2252,7 +2327,14 @@ static void pipboyWindowCreateButtons(int start, int count, bool a3)
                 break;
             }
 
-            _HotLines[index] = buttonCreate(gPipboyWindow, 254, y, 350, height, -1, -1, -1, eventCode, nullptr, nullptr, nullptr, BUTTON_FLAG_TRANSPARENT);
+            // `buttonDestroy` fills the area of the button. Below the content
+            // view nothing redraws it, and below the window it is past the end
+            // of the window buffer.
+            if (y + height <= PIPBOY_WINDOW_CONTENT_VIEW_Y + PIPBOY_WINDOW_CONTENT_VIEW_HEIGHT) {
+                _HotLines[index] = buttonCreate(gPipboyWindow, 254, y, 350, height, -1, -1, -1, eventCode, nullptr, nullptr, nullptr, BUTTON_FLAG_TRANSPARENT);
+            } else {
+                _HotLines[index] = -1;
+            }
             y += height * 2;
             eventCode += 1;
         }

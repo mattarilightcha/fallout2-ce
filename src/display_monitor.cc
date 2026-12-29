@@ -230,8 +230,16 @@ void displayMonitorExit()
 }
 
 // 0x43186C display_print
+#ifdef NTG_SHOOT
+// nettoge.com: the shoot build keeps the lines of the message window.
+void shoot_on_print(const char* str);
+#endif
+
 void displayMonitorAddMessage(const char* str)
 {
+#ifdef NTG_SHOOT
+    shoot_on_print(str);
+#endif
     if (!gDisplayMonitorInitialized || str == nullptr) {
         return;
     }
